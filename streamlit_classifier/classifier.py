@@ -7,6 +7,8 @@ from typing import Mapping
 
 import numpy as np
 
+from texts import ENGLISH_INDICATORS, TEXT
+
 
 @dataclass(frozen=True)
 class Indicator:
@@ -46,8 +48,13 @@ BIT_WEIGHTS = 2 ** np.arange(len(INDICATORS))
 MODEL_FILE = Path(__file__).with_name('frozen_parameters.json')
 
 
-def parse_observations(values: Mapping) -> np.ndarray:
+def indicator_label(field: Indicator, language: str) -> str:
+    return field.label if language == 'zh' else ENGLISH_INDICATORS[field.name]
+
+
+def parse_observations(values: Mapping, language: str = 'zh') -> np.ndarray:
     """Retain blank slots and reject nonnumeric or nonpositive observations."""
+    words = TEXT[language]
     row = np.full(len(COLUMNS), np.nan)
     for i, column in enumerate(COLUMNS):
         value = values.get(column)
@@ -58,15 +65,15 @@ def parse_observations(values: Mapping) -> np.ndarray:
             if value.casefold() in {'', 'na', 'n/a', 'nan', 'null'}:
                 continue
         if isinstance(value, (bool, np.bool_)):
-            raise ValueError(f'{column} 需要填写正数。')
+            raise ValueError(words['need_positive'].format(column=column))
         try:
             number = float(value)
         except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(f'{column} 需要填写正数。') from exc
+            raise ValueError(words['need_positive'].format(column=column)) from exc
         if np.isnan(number):
             continue
         if not np.isfinite(number) or number <= 0:
-            raise ValueError(f'{column} 需要填写有限的正数。')
+            raise ValueError(words['need_finite'].format(column=column))
         row[i] = number
     return row
 
@@ -75,10 +82,13 @@ def observation_counts(values: np.ndarray) -> np.ndarray:
     return np.add.reduceat(np.isfinite(values).astype(int), FEATURE_STARTS, axis=-1)
 
 
-def missing_requirements(counts: np.ndarray) -> str:
-    return '，'.join(f'{field.label} 还缺 {field.minimum - count} 窗'
-                    for field, count in zip(INDICATORS, counts, strict=True)
-                    if count < field.minimum)
+def missing_requirements(counts: np.ndarray, language: str = 'zh') -> str:
+    words = TEXT[language]
+    return words['list_separator'].join(
+        words['missing_windows'].format(label=indicator_label(field, language), count=field.minimum - count)
+        for field, count in zip(INDICATORS, counts, strict=True)
+        if count < field.minimum
+    )
 
 
 def wide_to_panel(values: np.ndarray) -> np.ndarray:

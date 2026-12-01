@@ -10,10 +10,14 @@ import numpy as np
 import streamlit as st
 
 from batch_input import read_upload, result_csv, score_upload, template_csv
-from classifier import CLASSES, COLUMNS, INDICATORS, FrozenClassifier, missing_requirements, observation_counts, parse_observations
+from classifier import (
+    CLASSES, COLUMNS, INDICATORS, FrozenClassifier, indicator_label,
+    missing_requirements, observation_counts, parse_observations,
+)
+from texts import TEXT
 
 
-st.set_page_config(page_title='脓毒症轨迹分型', layout='wide')
+st.set_page_config(page_title='24-hour sepsis trajectory classifier', layout='wide')
 st.markdown(
     '''<style>
     .block-container {max-width: 76rem; padding-top: 2.2rem; padding-bottom: 2.5rem;}
@@ -45,128 +49,135 @@ def update_slot(column, mode):
     st.session_state.pop(widget_key(other, column), None)
 
 
-def clear_slot(column):
-    st.session_state.measurements.pop(column, None)
-    for mode in ('number', 'slider'):
-        st.session_state.pop(widget_key(mode, column), None)
+def remember_input_method():
+    st.session_state.entry_selection = st.session_state.input_method
 
 
-def render_inputs(mode, classifier):
+def render_inputs(language, classifier):
+    words = TEXT[language]
     st.session_state.setdefault('measurements', {})
-    bar = st.columns([2, 1, 1])
-    with bar[0]:
-        st.subheader('时间窗数据')
-    with bar[1]:
-        st.button('载入模拟示例', on_click=set_manual_values, args=(classifier.synthetic_example(),), width='stretch')
-    with bar[2]:
-        st.button('清空录入', on_click=set_manual_values, args=({},), width='stretch')
-    if mode == 'slider':
-        st.caption('拖动后即录入。滑块停在初始值时，可以点「采用」把它计作已填。')
-    else:
-        st.caption('按窗填写汇总值，缺测的格子留空。电解质单位为 mmol/L。')
+    st.subheader(words['inputs'])
+    demo, clear = st.columns(2)
+    demo.button(words['demo'], on_click=set_manual_values, args=(classifier.synthetic_example(),), width='stretch')
+    clear.button(words['clear'], on_click=set_manual_values, args=({},), width='stretch')
+    st.caption(words['input_tip'])
 
     measurements = st.session_state.measurements
     for field in INDICATORS:
+        label = indicator_label(field, language)
         count = sum(measurements.get(column) not in (None, '') for column in field.columns)
-        with st.expander(f'{field.label}　{count}/{field.windows} 已填', expanded=field.name == 'msi'):
-            for start in range(0, field.windows, 4):
-                slots = st.columns(4)
-                for offset, column in enumerate(field.columns[start:start + 4]):
-                    with slots[offset]:
-                        title = field.window(start + offset)
+        summary = words['filled'].format(label=label, count=count, total=field.windows)
+        with st.expander(summary, expanded=field.name == 'msi'):
+            for start in range(0, field.windows, 2):
+                slots = st.columns(2)
+                for index, column in enumerate(field.columns[start:start + 2], start):
+                    with slots[index - start]:
+                        window = field.window(index)
                         current = measurements.get(column)
-                        key = widget_key(mode, column)
-                        if mode == 'number':
-                            if key not in st.session_state:
-                                st.session_state[key] = current
-                            st.number_input(title, min_value=0.0, value=None, step=field.step,
-                                            format='%.3f', key=key, on_change=update_slot,
-                                            args=(column, mode), placeholder='缺测可留空')
-                        else:
-                            position = field.default if current is None else current
-                            st.slider(title, min_value=min(field.slider_minimum, position),
-                                      max_value=max(field.slider_maximum, position), value=position,
-                                      step=field.step, key=key, on_change=update_slot, args=(column, mode))
-                            if current is None:
-                                st.button('采用', key=f'use_{column}', on_click=update_slot,
-                                          args=(column, mode), help=f'录入 {field.label} {title} 的当前值')
-                            else:
-                                st.button('清除此窗', key=f'clear_{column}', on_click=clear_slot, args=(column,))
+                        number_key = widget_key('number', column)
+                        if number_key not in st.session_state:
+                            st.session_state[number_key] = current
+                        st.number_input(window, min_value=0.0, value=None, step=field.step,
+                                        format='%.3f', key=number_key, on_change=update_slot,
+                                        args=(column, 'number'), placeholder=words['blank'])
+                        position = field.default if current is None else current
+                        st.slider(
+                            words['slider_label'].format(label=label, window=window),
+                            min_value=min(field.slider_minimum, position),
+                            max_value=max(field.slider_maximum, position), value=position,
+                            step=field.step, key=widget_key('slider', column),
+                            on_change=update_slot, args=(column, 'slider'),
+                            label_visibility='collapsed',
+                        )
 
 
-def render_single_result(classifier):
+def render_single_result(language, classifier):
+    words = TEXT[language]
     with st.container(border=True):
-        st.subheader('分型结果')
+        st.subheader(words['result'])
         try:
-            values = parse_observations(st.session_state.measurements)
+            values = parse_observations(st.session_state.measurements, language)
             counts = observation_counts(values)
-            deficient = missing_requirements(counts)
+            deficient = missing_requirements(counts, language)
             if deficient:
-                st.info('达到各指标的窗口数要求后，结果会自动出现。')
+                st.info(words['waiting'])
                 for field, count in zip(INDICATORS, counts, strict=True):
+                    progress = words['counts'].format(
+                        label=indicator_label(field, language), count=count, minimum=field.minimum
+                    )
                     st.progress(float(min(count / field.minimum, 1.0)),
-                                text=f'{field.label}　已填 {count} 窗，至少 {field.minimum} 窗')
+                                text=progress)
                 return
             probs = classifier.probabilities(values[None, :])[0]
         except ValueError as exc:
             st.warning(str(exc))
             return
-        st.metric('最可能的轨迹类别', CLASSES[int(probs.argmax())])
+        st.metric(words['class'], CLASSES[int(probs.argmax())])
         for label, prob in zip(CLASSES, probs, strict=True):
-            st.progress(float(prob), text=f'{label}　{prob:.2%}')
-        st.caption(f'按冻结模型计算的类别归属概率 · 共 {int(np.sum(counts))} 个有效时间窗值')
+            st.progress(float(prob), text=f'{label} · {prob:.2%}')
+        st.caption(words['probabilities'].format(count=int(np.sum(counts))))
 
 
-def render_upload(classifier):
-    st.subheader('表格导入')
-    st.caption('每行一例。CSV 或 XLSX 第一行用模板列名，空格代表缺测。Excel 读取第一个工作表。')
-    st.download_button('下载 CSV 模板', template_csv(), file_name='trajectory_template.csv', mime='text/csv')
-    uploaded = st.file_uploader('上传去标识化的时间窗汇总表', type=('csv', 'xlsx'))
+def render_upload(language, classifier):
+    words = TEXT[language]
+    st.subheader(words['upload_title'])
+    st.caption(words['upload_tip'])
+    st.download_button(words['template'], template_csv(), file_name='trajectory_template.csv', mime='text/csv')
+    uploaded = st.file_uploader(words['uploader'], type=('csv', 'xlsx'), key='window_upload')
     if uploaded is None:
         return
     try:
-        frame = read_upload(uploaded.name, uploaded.getvalue())
-        results = score_upload(frame, classifier)
+        frame = read_upload(uploaded.name, uploaded.getvalue(), language)
+        results = score_upload(frame, classifier, language)
     except ValueError as exc:
         st.error(str(exc))
         return
-    completed = int((results['status'] == '已分型').sum())
+    completed = int((results['status'] == words['scored']).sum())
     metrics = st.columns(3)
-    metrics[0].metric('读取行数', len(results))
-    metrics[1].metric('已分型', completed)
-    metrics[2].metric('待补或核对', len(results) - completed)
+    metrics[0].metric(words['rows'], len(results))
+    metrics[1].metric(words['scored'], completed)
+    metrics[2].metric(words['review'], len(results) - completed)
+    columns = {key: words[key] for key in ('source_row', 'case_id', 'status', 'details')}
+    columns['most_likely_class'] = words['class']
+    columns.update({
+        f'p_{label.lower()}': st.column_config.NumberColumn(
+            words['probability'].format(label=label), format='percent',
+        )
+        for label in CLASSES
+    })
     st.dataframe(
         results,
         hide_index=True,
         width='stretch',
-        column_config={
-            'source_row': '原表行号', 'case_id': '病例代号', 'status': '状态', 'most_likely_class': '最可能类别',
-            'p_c1': st.column_config.NumberColumn('C1 概率', format='percent'),
-            'p_c2': st.column_config.NumberColumn('C2 概率', format='percent'),
-            'p_c3': st.column_config.NumberColumn('C3 概率', format='percent'), 'details': '待核对项',
-        },
+        column_config=columns,
     )
-    st.download_button('下载分型结果 CSV', result_csv(results), file_name='trajectory_classifications.csv', mime='text/csv')
+    st.download_button(words['download'], result_csv(results),
+                       file_name='trajectory_classifications.csv', mime='text/csv')
 
 
-st.title('脓毒症 24 小时轨迹分型')
-st.caption('研究用分类工具 · 使用起病后前 24 小时的 MSI 和四种电解质，估计 C1、C2、C3 的归属概率。')
-st.markdown('**分型要求**　MSI 至少 9 个两小时窗，钠、钾、氯和碳酸氢盐各至少 2 个六小时窗。')
-with st.expander('时间窗数值怎么取？'):
-    st.markdown(
-        '- 原研究纳入可观察至起病后 24 小时的成人 ICU 脓毒症患者，期间未接受肾脏替代治疗。\n'
-        '- MSI 为每小时的心率除以平均动脉压。每个两小时窗取最大的小时 MSI。\n'
-        '- 每种电解质取六小时窗内可用测量值的中位数，单位为 mmol/L。\n'
-        '- `msi_m1` 至 `msi_m12` 对应 0–2 至 22–24 小时。各电解质的 `t1` 至 `t4` 对应 0–6、6–12、12–18、18–24 小时。'
-    )
+heading, language_choice = st.columns([5, 1], vertical_alignment='center')
+languages = {'en': 'English', 'zh': '中文'}
+language = language_choice.selectbox(
+    'Language', tuple(languages), format_func=languages.__getitem__, key='app_language'
+)
+words = TEXT[language]
+heading.title(words['title'])
+st.caption(words['summary'])
+st.markdown(words['requirements'])
+with st.expander(words['window_guide']):
+    st.markdown(words['window_instructions'])
 
-mode = st.radio('录入方式', ['手动填写', '拖动滑块', '上传表格'], horizontal=True, key='entry_mode')
+modes = ('direct', 'upload')
+st.session_state.setdefault('entry_selection', 'direct')
+mode = st.radio(words['mode'], modes, index=modes.index(st.session_state.entry_selection),
+                format_func=words.__getitem__, horizontal=True, key='input_method',
+                on_change=remember_input_method)
 classifier = load_model()
-if mode == '上传表格':
-    render_upload(classifier)
+if mode == 'upload':
+    render_upload(language, classifier)
 else:
     left, right = st.columns([3, 2], gap='large')
     with left:
-        render_inputs('number' if mode == '手动填写' else 'slider', classifier)
+        render_inputs(language, classifier)
     with right:
-        render_single_result(classifier)
+        render_single_result(language, classifier)

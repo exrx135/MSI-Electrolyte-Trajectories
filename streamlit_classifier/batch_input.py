@@ -9,6 +9,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 import pandas as pd
 
 from classifier import CLASSES, COLUMNS, FrozenClassifier, missing_requirements, observation_counts, parse_observations
+from texts import TEXT
 
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -21,9 +22,10 @@ def template_csv() -> bytes:
     return ('case_id,' + ','.join(COLUMNS) + '\n').encode('utf-8-sig')
 
 
-def read_upload(filename: str, data: bytes) -> pd.DataFrame:
+def read_upload(filename: str, data: bytes, language: str = 'zh') -> pd.DataFrame:
+    words = TEXT[language]
     if not data or len(data) > MAX_UPLOAD_BYTES:
-        raise ValueError('请选择 10 MB 以内的 CSV 或 Excel 文件。')
+        raise ValueError(words['file_size'])
     extension = Path(filename).suffix.casefold()
     options = {'header': None, 'dtype': object, 'keep_default_na': False, 'nrows': MAX_ROWS + 2}
     try:
@@ -36,22 +38,22 @@ def read_upload(filename: str, data: bytes) -> pd.DataFrame:
         elif extension == '.xlsx':
             raw = pd.read_excel(BytesIO(data), engine='openpyxl', sheet_name=0, **options)
         else:
-            raise ValueError('请选择 .csv 或 .xlsx 文件。')
+            raise ValueError(words['file_type'])
     except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeError, InvalidFileException,
             BadZipFile, KeyError, OSError) as exc:
-        raise ValueError('无法读取表格。请检查文件是否完整，以及第一行是否为列名。') from exc
+        raise ValueError(words['file_unreadable']) from exc
 
     if raw.empty:
-        raise ValueError('表格是空的。')
+        raise ValueError(words['file_empty'])
     if len(raw) > MAX_ROWS + 1:
-        raise ValueError(f'每次可读取最多 {MAX_ROWS:,} 行。')
+        raise ValueError(words['file_rows'].format(maximum=MAX_ROWS))
     headers = [str(value).strip().lstrip('\ufeff').casefold() for value in raw.iloc[0]]
     recognized = [key for key in headers if key in INPUT_KEYS]
     duplicates = sorted({key for key in recognized if recognized.count(key) > 1})
     if duplicates:
-        raise ValueError('以下列名重复：' + '、'.join(duplicates))
+        raise ValueError(words['file_duplicates'].format(names=', '.join(duplicates)))
     if not (set(recognized) & set(COLUMNS)):
-        raise ValueError('未找到时间窗字段。请用模板中的列名，例如 msi_m1、sodium_t1。')
+        raise ValueError(words['file_headers'])
     frame = raw.iloc[1:].copy()
     frame.columns = headers
     frame.index = pd.RangeIndex(start=2, stop=len(raw) + 1, name='source_row')
@@ -59,11 +61,12 @@ def read_upload(filename: str, data: bytes) -> pd.DataFrame:
     nonempty = frame.apply(lambda col: col.map(lambda value: pd.notna(value) and str(value).strip() != ''))
     frame = frame.loc[nonempty.any(axis=1)]
     if frame.empty:
-        raise ValueError('列名已识别。请在列名下方填写至少一行数值。')
+        raise ValueError(words['file_no_values'])
     return frame
 
 
-def score_upload(frame: pd.DataFrame, classifier: FrozenClassifier) -> pd.DataFrame:
+def score_upload(frame: pd.DataFrame, classifier: FrozenClassifier, language: str = 'zh') -> pd.DataFrame:
+    words = TEXT[language]
     results = []
     eligible_indices = []
     eligible = []
@@ -76,16 +79,16 @@ def score_upload(frame: pd.DataFrame, classifier: FrozenClassifier) -> pd.DataFr
             'p_c1': np.nan, 'p_c2': np.nan, 'p_c3': np.nan, 'details': '',
         }
         try:
-            values = parse_observations(record)
-            deficient = missing_requirements(observation_counts(values))
+            values = parse_observations(record, language)
+            deficient = missing_requirements(observation_counts(values), language)
             if deficient:
-                result.update(status='窗口不足', details=deficient)
+                result.update(status=words['incomplete'], details=deficient)
             else:
-                result['status'] = '已分型'
+                result['status'] = words['scored']
                 eligible_indices.append(len(results))
                 eligible.append(values)
         except ValueError as exc:
-            result.update(status='数值有误', details=str(exc))
+            result.update(status=words['invalid'], details=str(exc))
         results.append(result)
 
     if eligible:

@@ -2,6 +2,8 @@
 
 This research app applies the study's frozen three-class MSI–electrolyte classifier. It returns the most likely trajectory class and posterior probabilities for C1, C2 and C3.
 
+[Open the app](https://msi-electrolyte-classifier.streamlit.app/). English is the default, with a Chinese option in the language menu. Each window supports typing a number or dragging its slider. Classification updates when all five observation requirements are met.
+
 ## Inputs
 
 Use window summaries from the first 24 hours after sepsis onset. The study population consisted of adults in the ICU who remained observable and free of kidney replacement therapy through 24 hours. Leave unavailable windows blank.

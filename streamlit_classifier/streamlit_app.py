@@ -21,9 +21,13 @@ st.set_page_config(page_title='24-hour sepsis trajectory classifier', layout='wi
 st.markdown(
     '''<style>
     .block-container {max-width: 76rem; padding-top: 2.2rem; padding-bottom: 2.5rem;}
-    .st-key-classifier_header [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; }
-    .st-key-classifier_header [data-testid="stColumn"]:first-child { flex: 1 1 0; min-width: 0; }
-    .st-key-classifier_header [data-testid="stColumn"]:last-child { flex: 0 0 clamp(7rem, 17vw, 10rem); }
+    .st-key-classifier_header [data-testid="stHorizontalBlock"] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(7rem, 17vw, 10rem);
+        gap: 1rem;
+        align-items: start;
+    }
+    .st-key-classifier_header [data-testid="stColumn"] { width: 100%; min-width: 0; }
     .st-key-classifier_header h1 { font-size: clamp(1.4rem, 4vw, 2.5rem); }
     [data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
     </style>''',

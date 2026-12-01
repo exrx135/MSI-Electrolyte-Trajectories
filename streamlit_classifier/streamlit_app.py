@@ -11,7 +11,7 @@ import streamlit as st
 
 from batch_input import read_upload, result_csv, score_upload, template_csv
 from classifier import (
-    CLASSES, COLUMNS, INDICATORS, FrozenClassifier, indicator_label,
+    CLASSES, INDICATORS, FrozenClassifier, indicator_label,
     missing_requirements, observation_counts, parse_observations,
 )
 from texts import TEXT
@@ -38,15 +38,19 @@ def widget_key(mode, column):
 
 def set_manual_values(values):
     st.session_state.measurements = dict(values)
-    for column in COLUMNS:
-        for mode in ('number', 'slider'):
-            st.session_state.pop(widget_key(mode, column), None)
+    for field in INDICATORS:
+        for column in field.columns:
+            st.session_state[widget_key('number', column)] = values.get(column)
+            st.session_state[widget_key('slider', column)] = values.get(column, field.default)
 
 
-def update_slot(column, mode):
-    st.session_state.measurements[column] = st.session_state[widget_key(mode, column)]
-    other = 'slider' if mode == 'number' else 'number'
-    st.session_state.pop(widget_key(other, column), None)
+def update_slot(column, mode, default):
+    value = st.session_state[widget_key(mode, column)]
+    st.session_state.measurements[column] = value
+    if mode == 'number':
+        st.session_state[widget_key('slider', column)] = default if value is None else value
+    else:
+        st.session_state[widget_key('number', column)] = value
 
 
 def remember_input_method():
@@ -79,14 +83,17 @@ def render_inputs(language, classifier):
                             st.session_state[number_key] = current
                         st.number_input(window, min_value=0.0, value=None, step=field.step,
                                         format='%.3f', key=number_key, on_change=update_slot,
-                                        args=(column, 'number'), placeholder=words['blank'])
+                                        args=(column, 'number', field.default), placeholder=words['blank'])
                         position = field.default if current is None else current
+                        slider_key = widget_key('slider', column)
+                        if slider_key not in st.session_state:
+                            st.session_state[slider_key] = position
                         st.slider(
                             words['slider_label'].format(label=label, window=window),
                             min_value=min(field.slider_minimum, position),
-                            max_value=max(field.slider_maximum, position), value=position,
-                            step=field.step, key=widget_key('slider', column),
-                            on_change=update_slot, args=(column, 'slider'),
+                            max_value=max(field.slider_maximum, position), value=None,
+                            step=field.step, key=slider_key,
+                            on_change=update_slot, args=(column, 'slider', field.default),
                             label_visibility='collapsed',
                         )
 

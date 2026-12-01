@@ -182,8 +182,8 @@ class FrozenClassifier:
         exp_scores = np.exp(log_scores - log_scores.max(axis=1, keepdims=True))
         return exp_scores / exp_scores.sum(axis=1, keepdims=True)
 
-    def synthetic_example(self):
+    def synthetic_example(self, trajectory_class: str = 'C2'):
         # Use a fitted class mean rather than any observed patient record.
-        means = self.score_means[1] * self.scale + self.center
+        means = self.score_means[CLASSES.index(trajectory_class)] * self.scale + self.center
         values = np.r_[means[:, 0], means[list(ELECTROLYTE_SLOTS), 1:].T.ravel()]
         return {key: round(float(value), 3) for key, value in zip(COLUMNS, values, strict=True)}

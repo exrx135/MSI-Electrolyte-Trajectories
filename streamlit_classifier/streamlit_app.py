@@ -65,12 +65,28 @@ def remember_input_method():
     st.session_state.entry_selection = st.session_state.input_method
 
 
+def format_class_probability(probability):
+    if probability > 0.9999:
+        return '>99.99%'
+    if probability < 0.0001:
+        return '<0.01%'
+    return f'{probability:.2%}'
+
+
+def render_class_guide(words):
+    with st.expander(words['profiles_title']):
+        st.caption(words['profiles_context'])
+        st.markdown('\n\n'.join(f"**{label}** {words['profiles'][label]}" for label in CLASSES))
+
+
 def render_inputs(language, classifier):
     words = TEXT[language]
     st.session_state.setdefault('measurements', {})
     st.subheader(words['inputs'])
-    demo, clear = st.columns(2)
-    demo.button(words['demo'], on_click=set_manual_values, args=(classifier.synthetic_example(),), width='stretch')
+    choice, demo, clear = st.columns([1.2, 1.4, 1], vertical_alignment='bottom')
+    example_class = choice.selectbox(words['demo_class'], CLASSES, index=1, key='demo_trajectory_class')
+    demo.button(words['demo'], on_click=set_manual_values,
+                args=(classifier.synthetic_example(example_class),), width='stretch')
     clear.button(words['clear'], on_click=set_manual_values, args=({},), width='stretch')
     st.caption(words['input_tip'])
 
@@ -129,7 +145,7 @@ def render_single_result(language, classifier):
             return
         st.metric(words['class'], CLASSES[int(probs.argmax())])
         for label, prob in zip(CLASSES, probs, strict=True):
-            st.progress(float(prob), text=f'{label} · {prob:.2%}')
+            st.progress(float(prob), text=f'{label} · {format_class_probability(prob)}')
         st.caption(words['probabilities'].format(count=int(np.sum(counts))))
 
 
@@ -166,6 +182,7 @@ def render_upload(language, classifier):
         width='stretch',
         column_config=columns,
     )
+    st.caption(words['table_rounding'])
     st.download_button(words['download'], result_csv(results),
                        file_name='trajectory_classifications.csv', mime='text/csv')
 
@@ -190,9 +207,11 @@ mode = st.radio(words['mode'], modes, index=modes.index(st.session_state.entry_s
 classifier = load_model()
 if mode == 'upload':
     render_upload(language, classifier)
+    render_class_guide(words)
 else:
     left, right = st.columns([3, 2], gap='large')
     with left:
         render_inputs(language, classifier)
     with right:
         render_single_result(language, classifier)
+        render_class_guide(words)

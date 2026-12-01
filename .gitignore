@@ -33,3 +33,7 @@
 **/.RData
 **/.Renviron
 **/.env*
+
+# Streamlit deployment uses the frozen aggregate parameter export.
+!streamlit_classifier/frozen_parameters.json
+!.streamlit/config.toml

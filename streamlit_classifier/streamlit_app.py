@@ -94,8 +94,8 @@ def render_inputs(language, classifier):
     for field in INDICATORS:
         label = indicator_label(field, language)
         count = sum(measurements.get(column) not in (None, '') for column in field.columns)
-        summary = words['filled'].format(label=label, count=count, total=field.windows)
-        with st.expander(summary, expanded=field.name == 'msi'):
+        with st.expander(label, expanded=field.name == 'msi'):
+            st.caption(words['filled'].format(label=label, count=count, total=field.windows))
             for start in range(0, field.windows, 2):
                 slots = st.columns(2)
                 for index, column in enumerate(field.columns[start:start + 2], start):
